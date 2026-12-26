@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Crisp minimal double-beamed music note -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M67.2,30.5L45.4,35.4C43.7,35.8 42.5,37.3 42.5,39.1L42.5,64.8C41.2,64.1 39.6,63.7 37.9,63.9C33.8,64.3 30.8,67.6 31.2,71.2C31.6,74.7 35.1,77.2 39.2,76.8C43.2,76.4 46.2,73.4 46.2,69.8L46.2,46.9L66.3,42.4L66.3,59.7C65.0,59.0 63.4,58.6 61.7,58.8C57.6,59.2 54.6,62.5 55.0,66.1C55.4,69.6 58.9,72.1 63.0,71.7C67.0,71.3 70.0,68.3 70.0,64.7L70.0,33.4C70.0,31.5 68.9,30.1 67.2,30.5Z" />
+</vector>

@@ -1,0 +1,130 @@
+name: Build Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag (leave blank for automatic v1.0.0-build.<run>)"
+        required: false
+        type: string
+      release_notes:
+        description: "Optional release notes"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build arm64-v8a Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK 37
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure release signing (safe fallback to debug)
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && \
+             [ -n "$RELEASE_KEYSTORE_PASSWORD" ] && \
+             [ -n "$RELEASE_KEY_ALIAS" ] && \
+             [ -n "$RELEASE_KEY_PASSWORD" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks"
+              echo "KEYSTORE_PASSWORD=$RELEASE_KEYSTORE_PASSWORD"
+              echo "KEY_ALIAS=$RELEASE_KEY_ALIAS"
+              echo "KEY_PASSWORD=$RELEASE_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=release" >> "$GITHUB_ENV"
+            echo "Using release keystore signing."
+          else
+            echo "SIGNING_MODE=debug-fallback" >> "$GITHUB_ENV"
+            echo "No release keystore secrets set — safely falling back to debug signing."
+          fi
+
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          RAW_TAG="${{ inputs.release_tag }}"
+          if [ -z "$RAW_TAG" ]; then
+            TAG="v1.0.0-build.${GITHUB_RUN_NUMBER}"
+          else
+            TAG="$RAW_TAG"
+          fi
+          APK_NAME="Music-arm64-v8a-${TAG}.apk"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "APP_VERSION_CODE=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=${TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Build arm64-v8a release APK (R8 full mode)
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Stage and verify APK
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+        run: |
+          SRC_APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
+          if [ -z "$SRC_APK" ]; then
+            echo "ERROR: No release APK found under app/build/outputs/apk/release"
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$SRC_APK" "dist/${APK_NAME}"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          "${SDK_ROOT}/build-tools/37.0.0/apksigner" verify --print-certs "dist/${APK_NAME}"
+          ls -lh "dist/${APK_NAME}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          USER_NOTES: ${{ inputs.release_notes }}
+        run: |
+          SIZE="$(du -h "dist/${APK_NAME}" | cut -f1)"
+          NOTES="${USER_NOTES:-Phase 1 core foundation build for Nothing Phone (4a) (arm64-v8a, Android 17 / SDK 37) and GOBOULT Z60 earbuds.}"
+          BODY=$(cat <<EOF
+          ${NOTES}
+
+          - **ABI**: \`arm64-v8a\` only
+          - **SDK**: \`compileSdk 37.2\` / \`targetSdk 37\` / \`minSdk 29\`
+          - **Optimization**: R8 full mode + resource shrinking
+          - **Signing**: \`${SIGNING_MODE}\`
+          - **Asset**: \`${APK_NAME}\` (${SIZE})
+          EOF
+          )
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "dist/${APK_NAME}" --clobber
+          else
+            gh release create "$TAG" "dist/${APK_NAME}" \
+              --title "Music ${TAG}" \
+              --notes "$BODY" \
+              --latest
+          fi
+          echo "Download URL: https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${APK_NAME}"
